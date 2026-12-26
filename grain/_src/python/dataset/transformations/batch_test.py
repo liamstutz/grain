@@ -282,6 +282,17 @@ class BatchAndPadTest(parameterized.TestCase):
 
 class BatchMapDatasetTest(parameterized.TestCase):
 
+  def test_batch_size_one_preserves_infinite_repeat_length(self):
+    ds = dataset.MapDataset.range(3).repeat().batch(1)
+    self.assertEqual(len(ds), sys.maxsize)
+
+  def test_last_partial_batch_before_epoch_boundary(self):
+    # Choose a large odd length whose final element is lost by float division.
+    size = min(2**53 + 1, sys.maxsize)
+    ds = dataset.MapDataset.range(size).batch(2, batch_fn=list)
+    self.assertEqual(ds[size // 2], [size - 1])
+    self.assertEqual(ds[size // 2 + 1], [0, 1])
+
   def tearDown(self):
     super().tearDown()
     importlib.reload(batch.tree_lib)

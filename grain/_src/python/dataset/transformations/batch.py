@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 import concurrent.futures
 import functools
-import math
 import pprint
 import sys
 from typing import Any, Callable, Generic, Protocol, TypeVar, cast, runtime_checkable
@@ -433,7 +432,9 @@ class BatchMapDataset(dataset.MapDataset[T]):
     if self._drop_remainder:
       self._length = self._parent_length // self._batch_size
     else:
-      self._length = math.ceil(self._parent_length / self._batch_size)
+      # Float division can round away a partial batch or exceed sys.maxsize
+      # for an indefinitely repeated dataset.
+      self._length = -(-self._parent_length // self._batch_size)
 
   def set_slice(self, sl: slice, sequential_slice: bool = False) -> None:
     dataset.set_slice(self._parent, sl, sequential_slice)
