@@ -427,6 +427,39 @@ class ZipIterDatasetTest(parameterized.TestCase):
     ):
       it.get_shard_states()  # pyrefly: ignore[missing-attribute]
 
+  @parameterized.parameters(1, 3)
+  def test_set_state_rejects_mismatched_parent_count(self, count):
+    parents = [ds.to_iter_dataset() for ds in self.ds_list]
+    source_it = iter(zip_ds.ZipIterDataset(parents[:count]))
+    next(source_it)
+    target_it = iter(zip_ds.ZipIterDataset(parents[:2]))
+
+    with self.assertRaisesRegex(ValueError, "Expected 2 parent states"):
+      target_it.set_state(source_it.get_state())
+
+    # A failed restore must not advance even the matching prefix.
+    self.assertEqual(next(target_it), (0, 1))
+
+  @parameterized.parameters(1, 3)
+  def test_set_shard_states_rejects_ragged_rows(self, count):
+    parents = [
+        interleave.InterleaveIterDataset(
+            [ds.to_iter_dataset(), ds.to_iter_dataset()], cycle_length=2
+        )
+        for ds in self.ds_list[:2]
+    ]
+    zipped = zip_ds.ZipIterDataset(parents)
+    source_it = iter(zipped)
+    next(source_it)
+    rows = source_it.get_shard_states()  # pyrefly: ignore[missing-attribute]
+    malformed = [rows[0], (rows[1] * 2)[:count]]
+    target_it = iter(zipped)
+
+    with self.assertRaisesRegex(ValueError, "Expected 2 parent states"):
+      target_it.set_shard_states(malformed)  # pyrefly: ignore[missing-attribute]
+
+    self.assertEqual(next(target_it), (0, 1))
+
   def test_set_shard_states_empty(self):
     ds1 = [
         dataset.MapDataset.range(i, 10, 4).to_iter_dataset() for i in range(4)

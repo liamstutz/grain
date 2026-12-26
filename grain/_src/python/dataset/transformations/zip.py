@@ -215,7 +215,14 @@ class _ZipDatasetIterator(dataset.DatasetIterator[T]):
   def get_state(self) -> dict[str, Any]:
     return {"parents": [it.get_state() for it in self._parents]}
 
+  def _check_parent_count(self, states: Sequence[Any]) -> None:
+    if len(states) != len(self._parents):
+      raise ValueError(
+          f"Expected {len(self._parents)} parent states, got {len(states)}."
+      )
+
   def set_state(self, state):
+    self._check_parent_count(state["parents"])
     for it, s in zip(self._parents, state["parents"]):
       it.set_state(s)
 
@@ -240,6 +247,9 @@ class _ZipDatasetIterator(dataset.DatasetIterator[T]):
     """Restores the shard states for each parent iterator."""
     if not shard_states:
       return
+    # Validate every row before zip truncates it or any parent is restored.
+    for row in shard_states:
+      self._check_parent_count(row)
     unzipped_states = list(zip(*shard_states))
     for parent, states in zip(self._parents, unzipped_states):
       dataset.set_shard_states(parent, states)
