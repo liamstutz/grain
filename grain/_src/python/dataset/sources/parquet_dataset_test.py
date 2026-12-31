@@ -82,6 +82,47 @@ class ParquetIterDatasetTest(absltest.TestCase):
     records = list(dataset)
     self.assertSequenceEqual(records, [{"text": x} for x in SOME_TEXT[0]])
 
+  def _write_empty_file(self):
+    import pyarrow as pa  # pylint: disable=g-import-not-at-top
+    import pyarrow.parquet as pq  # pylint: disable=g-import-not-at-top
+
+    path = self.create_tempfile().full_path
+    with pq.ParquetWriter(path, pa.schema([("text", pa.string())])):
+      pass
+
+    return path
+
+  def test_no_row_groups(self):
+    it = iter(parquet_dataset.ParquetIterDataset(self._write_empty_file()))
+    state = it.get_state()
+    self.assertEmpty(list(it))
+    it.set_state(state)
+    self.assertEmpty(list(it))
+
+  def test_empty_shard_does_not_hide_other_files(self):
+    path = self._write_empty_file()
+    dataset = parquet_dataset.ParquetIterDataset([path, self.filenames[0]])
+    self.assertSequenceEqual(list(dataset), [{"text": x} for x in SOME_TEXT[0]])
+
+  def test_empty_groups_between_records(self):
+    import pyarrow as pa  # pylint: disable=g-import-not-at-top
+    import pyarrow.parquet as pq  # pylint: disable=g-import-not-at-top
+
+    path = self.create_tempfile().full_path
+    table = pa.table({"text": ["first", "last"]})
+    with pq.ParquetWriter(path, table.schema) as writer:
+      writer.write_table(table.slice(0, 1))
+      writer.write_table(table.slice(0, 0))
+      writer.write_table(table.slice(1, 1))
+      writer.write_table(table.slice(0, 0))
+
+    it = iter(parquet_dataset.ParquetIterDataset(path))
+    self.assertEqual(next(it), {"text": "first"})
+    state = it.get_state()
+    self.assertEqual(list(it), [{"text": "last"}])
+    it.set_state(state)
+    self.assertEqual(list(it), [{"text": "last"}])
+
   def test_read_multiple_files(self):
     dataset = parquet_dataset.ParquetIterDataset(self.filenames)
     records = list(dataset)

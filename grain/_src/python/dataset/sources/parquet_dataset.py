@@ -51,6 +51,10 @@ class _ParquetDatasetIterator(dataset.DatasetIterator[T]):
     self._read_row_group_to_np_table()
 
   def _read_row_group_to_np_table(self):
+    # Closing a ParquetWriter without writing a table produces a valid file
+    # with a schema but no row group, including on checkpoint restore.
+    if self._pq_file.num_row_groups == 0:
+      return
     table = self._pq_file.read_row_group(self._row_group)
     self._row_group_len = len(table)
     self._np_table = {}
@@ -58,20 +62,19 @@ class _ParquetDatasetIterator(dataset.DatasetIterator[T]):
       self._np_table[table.field(i).name] = table.column(i).to_numpy()
 
   def __next__(self):
-    if self._index_within_row_group >= self._row_group_len:
-      if self._row_group < self._pq_file.num_row_groups - 1:
-        self._row_group += 1
-        self._index_within_row_group = 0
-        self._read_row_group_to_np_table()
-        return self.__next__()
-      else:
-        raise StopIteration()
-    else:
-      item = {
-          k: v[self._index_within_row_group] for k, v in self._np_table.items()
-      }
-      self._index_within_row_group += 1
-      return item
+    # A run of empty row groups should not consume a stack frame per group.
+    while self._index_within_row_group >= self._row_group_len:
+      if self._row_group >= self._pq_file.num_row_groups - 1:
+        raise StopIteration
+      self._row_group += 1
+      self._index_within_row_group = 0
+      self._read_row_group_to_np_table()
+
+    item = {
+        k: v[self._index_within_row_group] for k, v in self._np_table.items()
+    }
+    self._index_within_row_group += 1
+    return item
 
   def get_state(self):
     return {
