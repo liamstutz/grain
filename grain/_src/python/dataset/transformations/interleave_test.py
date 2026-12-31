@@ -17,7 +17,6 @@ from typing import cast
 from unittest import mock
 
 from absl.testing import absltest
-from absl.testing import flagsaver
 from absl.testing import parameterized
 import multiprocessing as mp
 from grain._src.python import options
@@ -241,15 +240,22 @@ class _InterleaveIterDatasetTestBase(parameterized.TestCase):
     self.assertEqual(spec.dtype, np.int64)
     self.assertEqual(spec.shape, ())
 
-  @flagsaver.flagsaver(grain_py_debug_mode=True)
+  def _get_interleave_summary(self, ds):
+    # Set timing on this dataset even when the runner hasn't parsed flags.
+    opts = base.DatasetOptions(
+        execution_tracking_mode=base.ExecutionTrackingMode.STAGE_TIMING
+    )
+    it = iter(dataset.WithOptionsIterDataset(ds, opts))
+    self.addCleanup(it.close)
+    next(it)
+    next(it)
+    return dataset.get_execution_summary(it)
+
   def test_interleave_stats(self):
     ds = dataset.MapDataset.range(10000).map(lambda x: x + 1)
     ds = ds.to_iter_dataset()
     ds = self._create_dataset([ds, ds], cycle_length=2)
-    it = ds.__iter__()
-    next(it)
-    next(it)
-    summary = dataset.get_execution_summary(it)
+    summary = self._get_interleave_summary(ds)
     node_names = {node.name for node in summary.nodes.values()}
     expected_nodes = [
         "RangeMapDataset",
@@ -262,17 +268,13 @@ class _InterleaveIterDatasetTestBase(parameterized.TestCase):
       self.assertTrue(any(expected_node in name for name in node_names))
     self.assertLen(node_names, len(expected_nodes))
 
-  @flagsaver.flagsaver(grain_py_debug_mode=True)
   def test_interleave_stats_with_mismatched_dataset_structures(self):
     ds1 = dataset.MapDataset.range(10000).map(lambda x: x + 1)
     ds1 = ds1.to_iter_dataset()
     ds2 = dataset.MapDataset.range(10000).map(lambda x: x + 1).map(lambda x: x)
     ds2 = ds2.to_iter_dataset()
     ds = self._create_dataset([ds1, ds2], cycle_length=2)
-    it = ds.__iter__()
-    next(it)
-    next(it)
-    summary = dataset.get_execution_summary(it)
+    summary = self._get_interleave_summary(ds)
     node_names = [node.name for node in summary.nodes.values()]
     self.assertLen(node_names, 1)
     self.assertIn("Interleave", node_names[0])
@@ -669,6 +671,10 @@ class _InterleaveIterDatasetTestBase(parameterized.TestCase):
           event.wait(timeout=10),
           msg=f"Iterator {i} did not start prefetching after set_state.",
       )
+
+
+class InterleaveIterDatasetTest(_InterleaveIterDatasetTestBase):
+  """Runs the shared cases against the standard interleave implementation."""
 
 
 if __name__ == "__main__":
