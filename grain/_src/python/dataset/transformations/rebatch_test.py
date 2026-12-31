@@ -410,6 +410,30 @@ class RebatchIterDatasetTest(parameterized.TestCase):
     with self.assertRaises(ValueError):
       self._get_test_dataset_ten_elements(batch_size=2, rebatch_size=-1)
 
+  @parameterized.parameters((1, 3), (3, 1), (2, 0))
+  def test_inconsistent_leading_dimensions(self, rows, labels):
+    # Even a single output row must not hide a malformed parent batch.
+    inputs = [{"x": np.ones((rows, 4)), "y": (np.arange(labels),)}]
+    ds = dataset.MapDataset.source(inputs).to_iter_dataset()
+    with self.assertRaisesRegex(ValueError, "batch dimension"):
+      next(iter(rebatch.RebatchIterDataset(ds, batch_size=1)))
+
+  def test_inconsistent_dimensions_in_later_batch(self):
+    inputs = [
+        (np.zeros((2, 5)), np.arange(2)),
+        (np.ones((3, 5)), np.arange(2)),
+    ]
+    ds = dataset.MapDataset.source(inputs).to_iter_dataset()
+    it = iter(rebatch.RebatchIterDataset(ds, batch_size=2))
+    np.testing.assert_array_equal(next(it)[1], np.arange(2))
+    with self.assertRaisesRegex(ValueError, "batch dimension"):
+      next(it)
+
+  def test_no_batch_leaves(self):
+    ds = dataset.MapDataset.source([{}]).to_iter_dataset()
+    with self.assertRaisesRegex(ValueError, "at least one leaf"):
+      next(iter(rebatch.RebatchIterDataset(ds, batch_size=2)))
+
   def test_empty_batch(self):
     ds = dataset.MapDataset.source(
         [np.full((0, 3), 10), np.full((0, 3), 10), np.full((4, 3), 10)]

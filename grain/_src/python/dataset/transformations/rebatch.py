@@ -30,6 +30,9 @@ class RebatchIterDataset(dataset.IterDataset):
   combines data across consecutive input batches as needed, and slices them to
   produce output batches of the requested ``batch_size``.
 
+  All leaves of an input batch must have the same leading dimension.
+  This dimension may vary between batches.
+
   If ``drop_remainder`` is False (default), the final batch will contain any
   remaining elements (fewer than ``batch_size``). If ``drop_remainder`` is True,
   the last batch is dropped if it contains fewer than ``batch_size`` elements.
@@ -181,7 +184,19 @@ class _RebatchDatasetIterator(dataset.DatasetIterator):
           self._last_parent_state = self._parent.get_state()
           element = next(self._parent)
           with timer:
-            self._current_batch = self._flatten(element)
+            # Validate once per input batch before slicing any of its rows.
+            # Slicing a shorter leaf would silently produce misaligned outputs.
+            leaves = self._flatten(element)
+            if not leaves:
+              raise ValueError("Rebatching requires at least one leaf.")
+            batch_size = len(leaves[0])
+            for i, leaf in enumerate(leaves):
+              if len(leaf) != batch_size:
+                raise ValueError(
+                    "All leaves must have the same batch dimension, but"
+                    f" leaf 0 has {batch_size} rows and leaf {i} has {len(leaf)}."
+                )
+            self._current_batch = leaves
         except StopIteration as exc:
           if self._drop_remainder:
             raise StopIteration from exc
