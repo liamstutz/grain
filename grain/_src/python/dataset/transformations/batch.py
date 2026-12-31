@@ -256,18 +256,20 @@ def batch_and_pad(
       lambda x: np.expand_dims(x, axis=0), values
   )
   padding_size = batch_size - len(values)
-  padding = tree_lib.map_structure(
-      lambda x: np.full(
-          shape=(padding_size,) + x.shape[1:],
-          fill_value=pad_value,
-          dtype=x.dtype,
-      ),
-      expanded_values[0],
-  )
-  try:
-    return tree_lib.map_structure(
-        lambda *xs: np.concatenate(xs, axis=0), *expanded_values, padding
+
+  def concatenate_with_padding(*xs):
+    # Use the same common dtype as the batch, independent of element order.
+    dtype = np.result_type(*xs)
+    if dtype.kind in ("U", "S"):
+      # Include the sentinel width before casting to a fixed-width string.
+      dtype = np.result_type(dtype, np.asarray(pad_value, dtype=dtype.kind))
+    padding = np.broadcast_to(
+        np.asarray(pad_value, dtype=dtype), (padding_size,) + xs[0].shape[1:]
     )
+    return np.concatenate((*xs, padding), axis=0)
+
+  try:
+    return tree_lib.map_structure(concatenate_with_padding, *expanded_values)
   except ValueError as e:
     # NumPy error message doesn't include actual shapes and dtypes. Provide a
     # more helpful error message.

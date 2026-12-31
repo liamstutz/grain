@@ -248,6 +248,32 @@ class BatchAndPadTest(parameterized.TestCase):
         expected,
     )
 
+  @parameterized.parameters(("x", "missing"), (b"x", b"missing"))
+  def test_padding_preserves_long_sentinel(self, value, sentinel):
+    result = batch.batch_and_pad(
+        [{"name": np.array([value])}], batch_size=3, pad_value=sentinel
+    )
+    np.testing.assert_array_equal(
+        result["name"], [[value], [sentinel], [sentinel]]
+    )
+
+  @parameterized.parameters(False, True)
+  def test_padding_uses_promoted_batch_dtype(self, reverse):
+    values = [np.array([1], np.int32), np.array([2.5], np.float32)]
+    if reverse:
+      values.reverse()
+    result = batch.batch_and_pad(values, batch_size=3, pad_value=0.25)
+    expected = np.stack([*values, np.array([0.25])])
+    np.testing.assert_array_equal(result, expected)
+    self.assertEqual(result.dtype, expected.dtype)
+
+  def test_padding_preserves_uniform_numeric_dtype(self):
+    result = batch.batch_and_pad(
+        [np.array([3], dtype=np.int8)], batch_size=2, pad_value=-1
+    )
+    np.testing.assert_array_equal(result, [[3], [-1]])
+    self.assertEqual(result.dtype, np.int8)
+
   def test_zero_values(self):
     values = []
     with self.assertRaises(ValueError):
