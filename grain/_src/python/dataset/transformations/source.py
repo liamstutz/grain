@@ -82,14 +82,14 @@ class SourceMapDataset(dataset.MapDataset):
   def __len__(self) -> int:
     return len(self._source)
 
-  def _index_mod_len(self, index: int) -> int:
+  def _source_length(self) -> int | None:
     # Legacy source implementations sometimes return None for source length.
     # We'll let this case fail if the length is requested, but let the pipeline
     # read from the source by index without mod.
     try:
-      return index % len(self._source)
+      return len(self._source)
     except TypeError:
-      return index
+      return None
 
   def __str__(self) -> str:
     return f"SourceMapDataset(source={self._source_name})"
@@ -106,8 +106,9 @@ class SourceMapDataset(dataset.MapDataset):
     with tagging_ctx:
       with self._stats.record_self_time():
         start_time = time.perf_counter_ns()
+        length = self._source_length()
         result = self._stats.record_output_spec(
-            self._source[self._index_mod_len(index)]
+            self._source[index if length is None else index % length]
         )
         stop_time = time.perf_counter_ns()
         if self._record_metrics:
@@ -120,16 +121,23 @@ class SourceMapDataset(dataset.MapDataset):
         return result
 
   def _getitems(self, indices: Sequence[int]):
+    if not len(indices):
+      return []
     if not isinstance(
         self._source, base.SupportsBatchedReadRandomAccessDataSource
     ):
       return super()._getitems(indices)
     with self._stats.record_self_time(num_elements=len(indices)):
       start_time = time.perf_counter_ns()
-      elements = self._source._getitems(  # pylint: disable=protected-access
-          [self._index_mod_len(index) for index in indices]
-      )
+      length = self._source_length()
+      keys = list(indices) if length is None else [i % length for i in indices]
+      elements = self._source._getitems(keys)  # pylint: disable=protected-access
       stop_time = time.perf_counter_ns()
+      if len(elements) != len(indices):
+        raise ValueError(
+            f"{self._source_name} returned {len(elements)} records for"
+            f" {len(indices)} indices."
+        )
       if self._record_metrics:
         grain_monitoring.record_bytes_read_and_latency(
             self._source_name,

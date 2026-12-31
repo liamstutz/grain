@@ -98,6 +98,49 @@ class SourceMapDatasetTest(absltest.TestCase):
     actual_data = [self._lazy_dataset_source[i] for i in indices_to_read]
     self.assertEqual(expected_data, actual_data)
 
+  def test_empty_batched_read_skips_source(self):
+    with mock.patch.object(self._batched_read_data_source, "_getitems") as read:
+      self.assertEmpty(self._batched_read_lazy_dataset_source._getitems([]))
+      read.assert_not_called()
+
+  def test_batched_read_with_unknown_length(self):
+    class LegacySource(_MySupportsBatchedReadRandomAccessDataSource):
+
+      def __len__(self):
+        return None
+
+    ds = source.SourceMapDataset(LegacySource([10, 20, 30]))
+    self.assertEqual(ds._getitems([2, 0, 2]), [30, 10, 30])
+
+  def test_batched_read_rejects_wrong_record_count(self):
+    class IncorrectSource(_MyRandomAccessDataSource):
+
+      def _getitems(self, indices):
+        return list(self._data)
+
+    for count in (2, 4):
+      with self.subTest(count=count):
+        ds = source.SourceMapDataset(IncorrectSource(range(count)))
+        with self.assertRaisesRegex(
+            ValueError,
+            f"IncorrectSource returned {count} records for 3 indices",
+        ):
+          ds._getitems([0, 1, 0])
+
+  def test_batched_read_uses_one_length_for_all_indices(self):
+    class CountingSource(_MySupportsBatchedReadRandomAccessDataSource):
+      length_calls = 0
+
+      def __len__(self):
+        self.length_calls += 1
+        return super().__len__()
+
+    data = CountingSource([10, 20, 30])
+    ds = source.SourceMapDataset(data)
+    before = data.length_calls
+    self.assertEqual(ds._getitems([3, 7, 3, 2]), [10, 20, 10, 30])
+    self.assertEqual(data.length_calls - before, 1)
+
   def test_lazy_dataset_source_batched_read_get_all_items(self):
     indices_to_read = [0, 1, 2, 3, 4]
     expected_data = [1, 2, 3, 4, 5]
