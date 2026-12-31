@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import pathlib
+from unittest import mock
 
 from absl import flags
 from absl.testing import absltest
@@ -78,6 +79,24 @@ class TFRecordIterDatasetTest(absltest.TestCase):
   def test_read_tfrecord_file(self):
     dataset = tfrecord_dataset.TFRecordIterDataset(str(self.testdata_file_path))
     self.assertSequenceEqual(list(dataset), self.expected_data)
+
+  def test_close_releases_file_before_iterator_destruction(self):
+    dataset = tfrecord_dataset.TFRecordIterDataset(str(self.testdata_file_path))
+    with open(self.testdata_file_path, "rb") as stream:
+      with mock.patch.object(tfrecord_dataset, "open", return_value=stream):
+        iterator = iter(dataset)
+      self.assertEqual(next(iterator), self.expected_data[0])
+      iterator.close()
+      iterator.close()
+      self.assertTrue(stream.closed)
+
+  def test_pipeline_close_stops_record_reads(self):
+    dataset = tfrecord_dataset.TFRecordIterDataset(str(self.testdata_file_path))
+    iterator = iter(dataset.map(lambda x: x))
+    self.assertEqual(next(iterator), self.expected_data[0])
+    iterator.close()
+    with self.assertRaises(ValueError):
+      next(iterator)
 
   def test_checkpointing(self):
     dataset = tfrecord_dataset.TFRecordIterDataset(str(self.testdata_file_path))

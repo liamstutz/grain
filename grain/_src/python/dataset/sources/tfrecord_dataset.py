@@ -73,9 +73,8 @@ class _TFRecordReader:
   def tell(self) -> int:
     return self._reader.tell()
 
-  def __del__(self):
-    if hasattr(self, "_reader") and self._reader:
-      self._reader.close()
+  def close(self) -> None:
+    self._reader.close()
 
 
 class _TFRecordDatasetIterator(dataset.DatasetIterator[T]):
@@ -85,7 +84,14 @@ class _TFRecordDatasetIterator(dataset.DatasetIterator[T]):
     super().__init__()
     self._reader = _TFRecordReader(path)
 
+  def close(self) -> None:
+    super().close()
+    # DatasetIterator.__del__ also runs if opening the file failed.
+    if hasattr(self, "_reader"):
+      self._reader.close()
+
   def __next__(self) -> T:
+    self._assert_not_closed()
     return next(self._reader)  # pyrefly: ignore[bad-return]
 
   def get_state(self) -> dict[str, int]:
