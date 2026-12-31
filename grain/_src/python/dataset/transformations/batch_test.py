@@ -926,7 +926,6 @@ class BatchIterDatasetTest(parameterized.TestCase):
       ),
   )
   def test_get_next_index(self, batch_size, drop_remainder, expected):
-    del expected
     ds = dataset.MapDataset.range(0, 10).to_iter_dataset()
     ds = batch.BatchIterDataset(
         ds, batch_size=batch_size, drop_remainder=drop_remainder
@@ -935,6 +934,20 @@ class BatchIterDatasetTest(parameterized.TestCase):
     self.assertEqual(dataset.get_next_index(ds_iter), 0)
     for i, _ in enumerate(ds_iter):
       self.assertEqual(dataset.get_next_index(ds_iter), i + 1)
+    self.assertEqual(dataset.get_next_index(ds_iter), len(expected))
+
+  def test_restore_after_dropping_only_partial_batch(self):
+    ds = dataset.MapDataset.range(2).to_iter_dataset()
+    ds = batch.BatchIterDataset(ds, batch_size=3, drop_remainder=True)
+    ds_iter = iter(ds)
+    self.assertEmpty(list(ds_iter))
+
+    restored = iter(ds)
+    restored.set_state(ds_iter.get_state())
+    self.assertEqual(dataset.get_next_index(restored), 0)
+    with self.assertRaises(StopIteration):
+      next(restored)
+    self.assertEqual(dataset.get_next_index(restored), 0)
 
   @parameterized.parameters(
       dict(
